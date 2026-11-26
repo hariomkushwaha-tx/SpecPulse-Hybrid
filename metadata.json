@@ -1,0 +1,6 @@
+{
+  "name": "SpecPulse Hybrid",
+  "description": "A #BuildHybridAI 2026 developer workspace for drafting technical project specs with Firebase AI Logic hybrid inference routing between on-device and cloud models.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
