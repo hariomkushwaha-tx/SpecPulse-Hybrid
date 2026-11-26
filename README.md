@@ -22,22 +22,24 @@
 ## Project Structure
 
 ```
-├── server.ts                      # Express server + /api/infer Gemini cloud fallback
+├── server.ts                      # Express server + /api/infer & /api/infer/stream Gemini cloud fallback
 ├── src/
 │   ├── config/firebase.ts         # Firebase AI Logic init & browser on-device capability prober
 │   ├── services/
-│   │   ├── hybridInference.ts     # Hybrid router (Firebase AI Logic -> Prompt API -> /api/infer)
+│   │   ├── hybridInference.ts     # Hybrid router (Firebase AI Logic -> Prompt API -> /api/infer/stream)
+│   │   ├── privacyGuard.ts        # Local client-side PII & secret redaction before cloud calls
 │   │   └── prompts.ts             # Task-specific system instructions & prompt builders
 │   ├── components/
 │   │   ├── Header.tsx             # Title, active route badge, and routing mode selector
-│   │   ├── SpecEditor.tsx         # Spec textarea, sample presets, and action buttons
-│   │   ├── OutputPanel.tsx        # Formatted markdown output, loading, error, and copy/apply
+│   │   ├── SpecEditor.tsx         # Spec textarea, sample presets, PII toggle, and action buttons
+│   │   ├── OutputPanel.tsx        # Formatted markdown output, streaming, tabs, copy/apply, export
 │   │   ├── RoutingLog.tsx         # Compact Routing & Fallback Log
+│   │   ├── DiagnosticsModal.tsx   # Live runtime diagnostics & Chrome Gemini Nano download modal
 │   │   ├── RouteBadge.tsx         # Accessible Local / Cloud / Fallback indicator
 │   │   └── MarkdownRenderer.tsx   # Safe JSX markdown renderer
 │   ├── data/presets.ts            # Demo technical spec presets
 │   ├── types/hybrid.ts            # Shared TypeScript interfaces
-│   └── App.tsx                    # Main workspace state & layout
+│   └── App.tsx                    # Main workspace state, persistence & layout
 └── .env.example                   # Environment variable template (no hardcoded secrets)
 ```
 
@@ -68,3 +70,12 @@ npm run build
 # Start production server
 npm start
 ```
+
+## Deploying to Vercel
+
+This repository includes `vercel.json` and Vercel Serverless Functions under `api/` (`/api/health`, `/api/infer`, `/api/infer/stream`) alongside the Vite SPA.
+
+1. Import your GitHub repository in Vercel.
+2. Open **Project Settings → Environment Variables** and add `GEMINI_API_KEY` (and optional `VITE_FIREBASE_*` keys if using direct Firebase AI Logic client routing).
+3. Redeploy so the `/api/*` functions pick up the environment variables.
+
