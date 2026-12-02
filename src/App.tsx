@@ -200,6 +200,7 @@ export default function App() {
   const handleRunTask = async (task: TaskType) => {
     if (!spec.trim() || runningTask !== null) return;
 
+    const runStart = performance.now();
     setRunningTask(task);
     setStreamingText("");
     setActiveTaskTab(task);
@@ -237,10 +238,17 @@ export default function App() {
       };
       setLogs((prev) => [entry, ...prev].slice(0, 25));
     } catch (err) {
-      const message =
+      const rawMessage =
         err instanceof Error
           ? err.message
           : "An unexpected error occurred during hybrid inference.";
+      const message =
+        rawMessage.includes("503") ||
+        rawMessage.includes("UNAVAILABLE") ||
+        rawMessage.includes("high demand")
+          ? "Cloud Gemini models are temporarily experiencing high demand (503). Please click Retry in a few seconds."
+          : rawMessage;
+      const elapsedMs = Math.round(performance.now() - runStart);
       setError(message);
 
       const failEntry: RoutingLogEntry = {
@@ -259,7 +267,7 @@ export default function App() {
         fallbackOccurred: true,
         redactedCount: 0,
         reason: message,
-        latencyMs: 0,
+        latencyMs: elapsedMs,
       };
       setLogs((prev) => [failEntry, ...prev].slice(0, 25));
     } finally {

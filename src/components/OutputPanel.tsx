@@ -113,6 +113,7 @@ export function OutputPanel({
               <span>Streaming ({modeLabel})...</span>
             </span>
           ) : (
+            !error &&
             activeResult && (
               <div className="flex items-center gap-2 flex-wrap">
                 <RouteBadge status={activeResult.routeStatus} />

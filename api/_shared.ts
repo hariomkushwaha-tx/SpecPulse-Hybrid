@@ -3,6 +3,7 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 export const PRIMARY_CLOUD_MODEL = "gemini-4-hydrogen";
 export const SECONDARY_CLOUD_MODEL = "gemini-3.1-flash-lite";
+export const TERTIARY_CLOUD_MODEL = "gemini-2.5-flash";
 
 export type TaskType = "quick_polish" | "deep_critique";
 
@@ -80,7 +81,11 @@ export async function generateWithFallback(
   spec: string,
   task: TaskType,
 ): Promise<{ text: string; model: string; secondaryFallback: boolean }> {
-  const candidates = [PRIMARY_CLOUD_MODEL, SECONDARY_CLOUD_MODEL];
+  const candidates = [
+    PRIMARY_CLOUD_MODEL,
+    SECONDARY_CLOUD_MODEL,
+    TERTIARY_CLOUD_MODEL,
+  ];
   let lastError: unknown;
 
   for (let idx = 0; idx < candidates.length; idx++) {
@@ -128,45 +133,97 @@ export async function streamWithFallback(
   task: TaskType,
   onChunk: (chunkText: string) => void,
 ): Promise<{ model: string; secondaryFallback: boolean }> {
-  const candidates = [PRIMARY_CLOUD_MODEL, SECONDARY_CLOUD_MODEL];
+  const candidates = [
+    PRIMARY_CLOUD_MODEL,
+    SECONDARY_CLOUD_MODEL,
+    TERTIARY_CLOUD_MODEL,
+  ];
   let lastError: unknown;
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const model = candidates[idx];
-    let emittedAny = false;
+    const maxAttempts = 2;
 
-    try {
-      const stream = await ai.models.generateContentStream({
-        model,
-        contents: `Project Pitch / Technical Spec:\n\n${spec}`,
-        config: buildModelConfig(model, task),
-      });
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let emittedAny = false;
 
-      for await (const chunk of stream) {
-        const chunkText = chunk.text ?? "";
-        if (chunkText) {
-          emittedAny = true;
-          onChunk(chunkText);
+      try {
+        const stream = await ai.models.generateContentStream({
+          model,
+          contents: `Project Pitch / Technical Spec:\n\n${spec}`,
+          config: buildModelConfig(model, task),
+        });
+
+        for await (const chunk of stream) {
+          const chunkText = chunk.text ?? "";
+          if (chunkText) {
+            emittedAny = true;
+            onChunk(chunkText);
+          }
+        }
+
+        if (!emittedAny) {
+          throw new Error(`Cloud model (${model}) returned an empty stream.`);
+        }
+
+        return {
+          model,
+          secondaryFallback: idx > 0,
+        };
+      } catch (err) {
+        lastError = err;
+        if (emittedAny || !isTransientError(err)) {
+          throw err;
+        }
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
         }
       }
+    }
 
-      if (!emittedAny) {
-        throw new Error(`Cloud model (${model}) returned an empty stream.`);
-      }
-
-      return {
-        model,
-        secondaryFallback: idx > 0,
-      };
-    } catch (err) {
-      lastError = err;
-      if (emittedAny || !isTransientError(err)) {
-        throw err;
-      }
+    if (!isTransientError(lastError)) {
+      throw lastError;
     }
   }
 
   throw lastError;
+}
+
+function extractReadableErrorMessage(raw: string): string {
+  let current = raw.trim();
+
+  for (let depth = 0; depth < 3; depth++) {
+    const startIdx = current.indexOf("{");
+    const endIdx = current.lastIndexOf("}");
+    if (startIdx === -1 || endIdx <= startIdx) {
+      break;
+    }
+
+    const candidateJson = current.slice(startIdx, endIdx + 1);
+    try {
+      const parsed = JSON.parse(candidateJson) as {
+        error?: { message?: unknown } | string;
+        message?: unknown;
+      };
+      const next =
+        typeof parsed?.error === "string"
+          ? parsed.error
+          : typeof parsed?.error?.message === "string"
+            ? parsed.error.message
+            : typeof parsed?.message === "string"
+              ? parsed.message
+              : null;
+
+      if (!next || next.trim() === current) {
+        break;
+      }
+      current = next.trim();
+    } catch {
+      break;
+    }
+  }
+
+  return current;
 }
 
 export function formatUpstreamError(err: unknown): {
@@ -174,27 +231,26 @@ export function formatUpstreamError(err: unknown): {
   status: number;
 } {
   const raw = err instanceof Error ? err.message : "Cloud inference failed.";
-  let parsedMessage = raw;
-
-  try {
-    const parsed = JSON.parse(raw) as {
-      error?: { message?: string; code?: number };
-    };
-    if (parsed?.error?.message) {
-      parsedMessage = parsed.error.message;
-    }
-  } catch {
-    // Keep raw message if not JSON
-  }
+  const parsedMessage = extractReadableErrorMessage(raw);
 
   const status =
     raw.includes("API_KEY_INVALID") || raw.includes("PERMISSION_DENIED")
       ? 403
-      : raw.includes("RESOURCE_EXHAUSTED")
+      : raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")
         ? 429
-        : raw.includes("503") || raw.includes("UNAVAILABLE")
+        : raw.includes("503") ||
+            raw.includes("UNAVAILABLE") ||
+            raw.includes("high demand")
           ? 503
           : 502;
+
+  if (status === 503) {
+    return {
+      message:
+        "Cloud Gemini models are temporarily experiencing high demand (503). Please click Retry in a few seconds.",
+      status,
+    };
+  }
 
   return { message: parsedMessage, status };
 }
