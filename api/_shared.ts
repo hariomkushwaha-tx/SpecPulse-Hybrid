@@ -3,7 +3,7 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 export const PRIMARY_CLOUD_MODEL = "gemini-4-hydrogen";
 export const SECONDARY_CLOUD_MODEL = "gemini-3.1-flash-lite";
-export const TERTIARY_CLOUD_MODEL = "gemini-2.5-flash";
+export const TERTIARY_CLOUD_MODEL = "gemini-3.5-flash-lite";
 
 export type TaskType = "quick_polish" | "deep_critique";
 
@@ -60,6 +60,16 @@ function isTransientError(err: unknown): boolean {
   );
 }
 
+function isModelUnavailableError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    message.includes("404") ||
+    message.includes("NOT_FOUND") ||
+    message.includes("no longer available") ||
+    message.includes("is not found")
+  );
+}
+
 function buildModelConfig(model: string, task: TaskType) {
   const systemInstruction = getSystemInstruction(task);
   if (model === PRIMARY_CLOUD_MODEL) {
@@ -87,6 +97,7 @@ export async function generateWithFallback(
     TERTIARY_CLOUD_MODEL,
   ];
   let lastError: unknown;
+  let lastTransientError: unknown;
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const model = candidates[idx];
@@ -111,20 +122,23 @@ export async function generateWithFallback(
         };
       } catch (err) {
         lastError = err;
-        if (!isTransientError(err) || attempt === maxAttempts) {
+        if (isTransientError(err)) {
+          lastTransientError = err;
+          if (attempt < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+            continue;
+          }
           break;
         }
-        const backoffMs = 250 * attempt;
-        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        if (isModelUnavailableError(err)) {
+          break;
+        }
+        throw err;
       }
-    }
-
-    if (!isTransientError(lastError)) {
-      throw lastError;
     }
   }
 
-  throw lastError;
+  throw lastTransientError ?? lastError;
 }
 
 export async function streamWithFallback(
@@ -139,6 +153,7 @@ export async function streamWithFallback(
     TERTIARY_CLOUD_MODEL,
   ];
   let lastError: unknown;
+  let lastTransientError: unknown;
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const model = candidates[idx];
@@ -172,21 +187,26 @@ export async function streamWithFallback(
         };
       } catch (err) {
         lastError = err;
-        if (emittedAny || !isTransientError(err)) {
+        if (emittedAny) {
           throw err;
         }
-        if (attempt < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+        if (isTransientError(err)) {
+          lastTransientError = err;
+          if (attempt < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+            continue;
+          }
+          break;
         }
+        if (isModelUnavailableError(err)) {
+          break;
+        }
+        throw err;
       }
-    }
-
-    if (!isTransientError(lastError)) {
-      throw lastError;
     }
   }
 
-  throw lastError;
+  throw lastTransientError ?? lastError;
 }
 
 function extractReadableErrorMessage(raw: string): string {

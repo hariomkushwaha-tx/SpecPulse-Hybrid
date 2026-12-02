@@ -35,7 +35,7 @@ export interface BrowserLanguageModelAPI {
   }): Promise<BrowserLanguageModelSession>;
 }
 
-const DEFAULT_FIREBASE_CLOUD_MODEL = "gemini-2.5-flash";
+const DEFAULT_FIREBASE_CLOUD_MODEL = "gemini-3.5-flash-lite";
 
 export function getFirebaseEnvConfig() {
   const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() || "";
